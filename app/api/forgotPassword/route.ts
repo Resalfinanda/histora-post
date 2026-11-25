@@ -1,19 +1,75 @@
 import { NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
 import crypto from "crypto";
 import nodemailer from "nodemailer";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitResponse,
+  SecurityServiceUnavailableError,
+  securityUnavailableResponse,
+} from "@/lib/security/rate-limit";
+import { verifyTurnstile } from "@/lib/security/turnstile";
 
-const prisma = new PrismaClient();
+export const runtime = "nodejs";
+
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().email("Format email tidak valid."),
+  turnstileToken: z.string().min(1, "Selesaikan verifikasi keamanan."),
+});
+
+const genericResponse = {
+  message: "Jika email terdaftar, tautan reset telah dikirim.",
+};
 
 export async function POST(request: Request) {
   try {
-    const { email } = await request.json();
+    const ip = getClientIp(request);
+    const ipLimit = await checkRateLimit("forgot-password-ip", `ip:${ip}`);
+
+    if (!ipLimit.success) {
+      return rateLimitResponse(ipLimit.reset);
+    }
+
+    let body: unknown;
+
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Format permintaan tidak valid." },
+        { status: 400 },
+      );
+    }
+
+    const { email, turnstileToken } = forgotPasswordSchema.parse(body);
+    const turnstileIsValid = await verifyTurnstile(
+      turnstileToken,
+      ip,
+      "forgot_password",
+      new URL(request.url).hostname,
+    );
+
+    if (!turnstileIsValid) {
+      return NextResponse.json(
+        { error: "Verifikasi keamanan gagal. Silakan coba lagi." },
+        { status: 400 },
+      );
+    }
+
+    const emailLimit = await checkRateLimit(
+      "forgot-password-email",
+      `email:${email.toLowerCase()}`,
+    );
+
+    if (!emailLimit.success) {
+      return NextResponse.json(genericResponse);
+    }
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
-      return NextResponse.json({
-        message: "Jika email terdaftar, tautan reset telah dikirim.",
-      });
+      return NextResponse.json(genericResponse);
     }
 
     const resetToken = crypto.randomBytes(32).toString("hex");
@@ -67,10 +123,20 @@ export async function POST(request: Request) {
       `,
     });
 
-    return NextResponse.json({
-      message: "Jika email terdaftar, tautan reset telah dikirim.",
-    });
+    return NextResponse.json(genericResponse);
   } catch (error) {
+    if (error instanceof z.ZodError) {
+      return NextResponse.json(
+        { error: error.issues[0].message },
+        { status: 400 },
+      );
+    }
+
+    if (error instanceof SecurityServiceUnavailableError) {
+      console.error("Forgot password security check unavailable:", error.message);
+      return securityUnavailableResponse();
+    }
+
     console.error("Error saat forgot password:", error);
     return NextResponse.json(
       { error: "Terjadi kesalahan pada server." },

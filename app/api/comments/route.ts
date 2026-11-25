@@ -4,6 +4,16 @@ import { z } from "zod";
 import { Filter } from "bad-words";
 import { BadWords } from "@/lib/badwords";
 import { normalizeText } from "@/lib/textNormalizer";
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitResponse,
+  SecurityServiceUnavailableError,
+  securityUnavailableResponse,
+} from "@/lib/security/rate-limit";
+import { verifyTurnstile } from "@/lib/security/turnstile";
+
+export const runtime = "nodejs";
 
 const filter = new Filter();
 filter.addWords(...BadWords);
@@ -19,12 +29,43 @@ const commentSchema = z.object({
     .string()
     .min(3, "Komentar minimal 3 karakter")
     .max(500, "Komentar terlalu panjang (maks 500 karakter)"),
+  turnstileToken: z.string().min(1, "Selesaikan verifikasi keamanan."),
 });
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const ip = getClientIp(req);
+    const ipLimit = await checkRateLimit("comments", `ip:${ip}`);
+
+    if (!ipLimit.success) {
+      return rateLimitResponse(ipLimit.reset);
+    }
+
+    let body: unknown;
+
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Format permintaan tidak valid." },
+        { status: 400 },
+      );
+    }
+
     const validatedData = commentSchema.parse(body);
+    const turnstileIsValid = await verifyTurnstile(
+      validatedData.turnstileToken,
+      ip,
+      "comment",
+      new URL(req.url).hostname,
+    );
+
+    if (!turnstileIsValid) {
+      return NextResponse.json(
+        { error: "Verifikasi keamanan gagal. Silakan coba lagi." },
+        { status: 400 },
+      );
+    }
 
     const contentToCheck = normalizeText(validatedData.content);
     const nameToCheck = normalizeText(validatedData.name);
@@ -52,6 +93,11 @@ export async function POST(req: Request) {
         { error: error.issues[0].message },
         { status: 400 },
       );
+    }
+
+    if (error instanceof SecurityServiceUnavailableError) {
+      console.error("Komentar security check unavailable:", error.message);
+      return securityUnavailableResponse();
     }
 
     console.error("Komentar Error:", error);

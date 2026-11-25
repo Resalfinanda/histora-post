@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import { TurnstileWidget } from "@/components/ui/turnstile-widget";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -8,9 +9,17 @@ export default function ForgotPasswordPage() {
     "idle" | "loading" | "success" | "error"
   >("idle");
   const [message, setMessage] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!turnstileToken) {
+      setStatus("error");
+      setMessage("Selesaikan verifikasi keamanan sebelum mengirim.");
+      return;
+    }
+
     setStatus("loading");
     setMessage("");
 
@@ -18,7 +27,7 @@ export default function ForgotPasswordPage() {
       const res = await fetch("/api/forgotPassword", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, turnstileToken }),
       });
 
       const data = await res.json();
@@ -35,6 +44,9 @@ export default function ForgotPasswordPage() {
       console.error("Error saat forgot password:", error);
       setStatus("error");
       setMessage("Terjadi kesalahan pada jaringan. Periksa koneksi Anda.");
+    } finally {
+      setTurnstileToken(null);
+      setTurnstileResetKey((current) => current + 1);
     }
   };
 
@@ -113,9 +125,21 @@ export default function ForgotPasswordPage() {
             />
           </div>
 
+          <TurnstileWidget
+            siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+            action="forgot_password"
+            resetKey={turnstileResetKey}
+            onTokenChange={setTurnstileToken}
+          />
+
           <button
             type="submit"
-            disabled={status === "loading" || status === "success" || !email}
+            disabled={
+              status === "loading" ||
+              status === "success" ||
+              !email ||
+              !turnstileToken
+            }
             className="w-full flex justify-center items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 disabled:opacity-70 disabled:cursor-not-allowed"
           >
             {status === "loading" ? (
