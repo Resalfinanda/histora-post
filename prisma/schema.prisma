@@ -79,6 +79,10 @@ model Article {
 
   comments       Comment[]
 
+  @@index([category, publishedDate(sort: Desc)])
+  @@index([isHeadline, createdAt(sort: Desc)])
+  @@index([views(sort: Desc)])
+  @@index([authorId, createdAt(sort: Desc)])
   @@map("articles")
 }
 
@@ -91,6 +95,7 @@ model Comment {
   content   String
   createdAt DateTime @default(now()) @map("created_at")
 
+  @@index([articleId, createdAt(sort: Desc)])
   @@map("comments")
 }
 
@@ -111,5 +116,7 @@ model Advertisement {
   createdAt     DateTime     @default(now()) @map("created_at")
   updatedAt     DateTime     @updatedAt @map("updated_at")
 
+  @@index([placement, isActive])
+  @@index([isActive, priority(sort: Desc)])
   @@map("advertisements")
 }
