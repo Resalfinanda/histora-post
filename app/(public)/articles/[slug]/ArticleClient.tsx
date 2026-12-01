@@ -76,6 +76,11 @@ interface Article {
     content: string;
     createdAt: Date;
   }>;
+  tags: Array<{
+    id: string;
+    name: string;
+    slug: string;
+  }>;
 }
 
 export default function ArticleClient({ slug }: { slug: string }) {
@@ -247,6 +252,7 @@ export default function ArticleClient({ slug }: { slug: string }) {
             category={article.category}
             author={article.author.name}
             publishedDate={article.publishedDate}
+            tags={article.tags}
           />
 
           {article.imageUrl && (

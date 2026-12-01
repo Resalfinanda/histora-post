@@ -8,6 +8,7 @@ import { STORAGE_BUCKETS } from "@/lib/storage/constants";
 import { deleteImage, getStoragePath } from "@/lib/storage/delete-image";
 import { uploadImage } from "@/lib/storage/upload-image";
 import { validateImageFile } from "@/lib/storage/validate-image";
+import { createTagSlug, normalizeTagName } from "@/lib/tag-utils";
 
 function generateSlug(title: string) {
   return title
@@ -21,6 +22,53 @@ type ActionResponse = {
   message: string;
 };
 
+function getSubmittedTags(
+  formData: FormData,
+): Array<{ name: string; normalizedName: string }> {
+  const tags = new Map<string, string>();
+
+  for (const value of formData.getAll("tags")) {
+    if (typeof value !== "string") {
+      throw new Error("Tag artikel tidak valid.");
+    }
+
+    const name = value.trim().replace(/^#+\s*/, "").replace(/\s+/g, " ");
+    const normalizedName = normalizeTagName(name);
+    if (!normalizedName) continue;
+    if (name.length > 50) {
+      throw new Error("Panjang tag maksimal 50 karakter.");
+    }
+
+    if (!tags.has(normalizedName)) {
+      tags.set(normalizedName, name);
+    }
+  }
+
+  return Array.from(tags, ([normalizedName, name]) => ({
+    name,
+    normalizedName,
+  }));
+}
+
+function saveTags(
+  transaction: Prisma.TransactionClient,
+  submittedTags: Array<{ name: string; normalizedName: string }>,
+) {
+  return Promise.all(
+    submittedTags.map(({ name, normalizedName }) =>
+      transaction.tag.upsert({
+        where: { normalizedName },
+        update: {},
+        create: {
+          name,
+          normalizedName,
+          slug: createTagSlug(normalizedName),
+        },
+      }),
+    ),
+  );
+}
+
 export async function createArticle(
   prevState: ActionResponse,
   formData: FormData,
@@ -30,6 +78,7 @@ export async function createArticle(
   try {
     const title = formData.get("title") as string;
     const category = formData.get("category") as string;
+    const submittedTags = getSubmittedTags(formData);
     const excerpt = formData.get("excerpt") as string;
     const content = formData.get("content") as string;
     const isHeadline = formData.get("isHeadline") === "on";
@@ -71,19 +120,29 @@ export async function createArticle(
 
     const slug = `${generateSlug(title)}-${Math.random().toString(36).substring(2, 7)}`;
 
-    await prisma.article.create({
-      data: {
-        title,
-        slug,
-        category,
-        excerpt,
-        content,
-        isHeadline,
-        imageUrl,
-        authorId: loggedInUserId,
-        publishedDate,
-      },
+    await prisma.$transaction(async (transaction) => {
+      const tags = await saveTags(transaction, submittedTags);
+
+      await transaction.article.create({
+        data: {
+          title,
+          slug,
+          category,
+          excerpt,
+          content,
+          isHeadline,
+          imageUrl,
+          authorId: loggedInUserId,
+          publishedDate,
+          tags: {
+            connect: tags.map(({ id }) => ({ id })),
+          },
+        },
+      });
     });
+
+    revalidatePath("/tags/[slug]", "page");
+    revalidatePath("/sitemap.xml");
 
     return {
       success: true,
@@ -158,6 +217,7 @@ export async function updateArticle(
     const id = formData.get("id") as string;
     const title = formData.get("title") as string;
     const category = formData.get("category") as string;
+    const submittedTags = getSubmittedTags(formData);
     const excerpt = formData.get("excerpt") as string;
     const content = formData.get("content") as string;
     const isHeadline = formData.get("isHeadline") === "on";
@@ -211,10 +271,22 @@ export async function updateArticle(
       dataToUpdate.imageUrl = newImageUrl;
     }
 
-    await prisma.article.update({
-      where: { id },
-      data: dataToUpdate,
+    await prisma.$transaction(async (transaction) => {
+      const tags = await saveTags(transaction, submittedTags);
+
+      await transaction.article.update({
+        where: { id },
+        data: {
+          ...dataToUpdate,
+          tags: {
+            set: tags.map(({ id: tagId }) => ({ id: tagId })),
+          },
+        },
+      });
     });
+
+    revalidatePath("/tags/[slug]", "page");
+    revalidatePath("/sitemap.xml");
 
     if (oldImagePath) {
       await deleteImage(STORAGE_BUCKETS.article, oldImagePath).catch(

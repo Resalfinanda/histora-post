@@ -27,6 +27,13 @@ export async function GET(
             profileImageUrl: true,
           },
         },
+        tags: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+          },
+        },
       },
     });
 

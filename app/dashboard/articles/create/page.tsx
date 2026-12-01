@@ -8,13 +8,20 @@ import { Textarea } from "@/components/ui/textarea";
 import { EditorWrapper } from "@/components/editor/editorWrapper";
 import { ImageUpload } from "@/components/ui/image-upload";
 import { CreateArticleForm } from "@/components/article/createArticleForm";
+import { TagInput } from "@/components/article/tag-input";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
+import { prisma } from "@/lib/prisma";
 
 // type CreateArticlePageProps = {
 //   category: string;
 // };
 
 export default async function CreateArticlePage() {
+  const tags = await prisma.tag.findMany({
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
+
   // const categories = await prisma.article.findMany({
   //   select: { category: true },
   //   distinct: ["category"],
@@ -79,6 +86,8 @@ export default async function CreateArticlePage() {
                 ))} */}
               </select>
             </div>
+
+            <TagInput availableTags={tags} />
 
             <div className="space-y-2 flex flex-col justify-end pb-2">
               <Label className="flex items-center gap-2 cursor-pointer">

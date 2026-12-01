@@ -78,12 +78,24 @@ model Article {
   views          Int       @default(0)
 
   comments       Comment[]
+  tags           Tag[]
 
   @@index([category, publishedDate(sort: Desc)])
   @@index([isHeadline, createdAt(sort: Desc)])
   @@index([views(sort: Desc)])
   @@index([authorId, createdAt(sort: Desc)])
   @@map("articles")
+}
+
+model Tag {
+  id             String    @id @default(uuid())
+  name           String
+  normalizedName String    @unique @map("normalized_name")
+  slug           String    @unique
+  articles       Article[]
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@map("tags")
 }
 
 model Comment {

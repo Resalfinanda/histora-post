@@ -11,6 +11,7 @@ import { EditorWrapper } from "@/components/editor/editorWrapper";
 import { ImageUpload } from "@/components/ui/image-upload";
 import { EditArticleForm } from "@/components/article";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
+import { TagInput } from "@/components/article/tag-input";
 
 export default async function EditArticlePage({
   params,
@@ -20,9 +21,16 @@ export default async function EditArticlePage({
   const resolvedParams = await params;
   const articleId = resolvedParams.id;
 
-  const article = await prisma.article.findUnique({
-    where: { id: articleId },
-  });
+  const [article, availableTags] = await Promise.all([
+    prisma.article.findUnique({
+      where: { id: articleId },
+      include: { tags: true },
+    }),
+    prisma.tag.findMany({
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    }),
+  ]);
 
   if (!article) {
     notFound();
@@ -91,6 +99,8 @@ export default async function EditArticlePage({
                 ))} */}
               </select>
             </div>
+
+            <TagInput availableTags={availableTags} initialTags={article.tags} />
 
             <div className="space-y-2 flex flex-col justify-end pb-2">
               <Label className="flex items-center gap-2 cursor-pointer">
